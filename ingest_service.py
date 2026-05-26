@@ -6,9 +6,18 @@ from fastapi import FastAPI
 
 from faq_common import DATA_DIR, get_db_connection, json_text, normalize_text, save_json_lines
 from faq_models import IngestRequest, IngestResponse
+from fastapi.middleware.cors import CORSMiddleware
+
 
 # Aplicacion FastAPI del servicio de ingesta.
 app = FastAPI(title="Everwod FAQ Ingestion Service")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # Archivo intermedio que usaran los servicios siguientes.
 OUTPUT_PATH = DATA_DIR / "conversations.jsonl"

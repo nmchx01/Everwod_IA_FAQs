@@ -34,6 +34,7 @@ class EncodeResponse(BaseModel):
 
 
 # Representa una sugerencia individual de FAQ.
+# Representa una sugerencia individual de FAQ.
 class SuggestionResponse(BaseModel):
     # Identificador unico para validar la sugerencia mas adelante.
     id: str
@@ -51,6 +52,8 @@ class SuggestionResponse(BaseModel):
     support_examples: List[str]
     # Porcentaje aproximado de soporte del cluster sobre el total.
     cluster_score: float
+    # Idioma dominante detectado en el cluster.
+    language: Optional[str] = "es"
 
 
 # Resumen completo de la ejecucion del servicio de sugerencias.

@@ -16,7 +16,7 @@ DATA_DIR.mkdir(exist_ok=True)
 # Archivo local de variables de entorno para credenciales de PostgreSQL.
 ENV_PATH = ROOT_DIR / ".env"
 if ENV_PATH.exists():
-    load_dotenv(dotenv_path=ENV_PATH)
+    load_dotenv(dotenv_path=ENV_PATH, encoding="latin-1")
 
 
 def get_db_config() -> Dict[str, str]:

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FAQ PANEL — EVERWOD</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <div class="wrapper">
+      <!-- HEADER -->
+      <div class="glitch-wrap">
+        <div>
+          <div class="glitch" data-text="FAQ_PANEL">FAQ_PANEL</div>
+          <div class="terminal-line">
+            <span>EVERWOD IA VALIDATION SYSTEM v1.0</span>
+            <span class="blink">█</span>
+          </div>
+        </div>
+        <div class="header-right">
+          <div class="sys-info" id="sysTime">--:--:--</div>
+          <div class="sys-info">SYS:OK &nbsp;·&nbsp; DB:CONNECTED</div>
+        </div>
+      </div>
+
+      <!-- STATS -->
+      <div class="stats-bar">
+        <div class="stat">
+          <div class="stat-val" id="statEmpresas">--</div>
+          <div class="stat-label">Empresas</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val" id="statClusters">--</div>
+          <div class="stat-label">Clusters</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val" id="statSugerencias">--</div>
+          <div class="stat-label">Sugerencias</div>
+        </div>
+        <div class="stat">
+          <div
+            class="stat-val"
+            style="color: var(--green); text-shadow: var(--glow)"
+            id="statAprobadas"
+          >
+            --
+          </div>
+          <div class="stat-label">Aprobadas</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val" style="color: var(--red)" id="statRechazadas">
+            --
+          </div>
+          <div class="stat-label">Rechazadas</div>
+        </div>
+      </div>
+
+      <!-- TABS -->
+      <div class="tabs">
+        <button class="tab active" onclick="switchTab('sugerencias', this)">
+          [ Sugerencias ]
+        </button>
+        <button class="tab" onclick="switchTab('validadas', this)">
+          [ Validadas ]
+        </button>
+      </div>
+
+      <!-- REVIEWER + ACTIONS BAR -->
+      <div class="reviewer-bar">
+        <label>Revisor &gt;</label>
+        <input
+          type="text"
+          id="reviewerInput"
+          placeholder="nombre..."
+          value="Nicolas"
+        />
+        <button class="btn btn-export" onclick="exportCSV()">
+          ↓ EXPORT XLSX
+        </button>
+        <button class="btn btn-reload" onclick="loadAll()">↺ RELOAD</button>
+      </div>
+
+      <!-- PIPELINE BAR -->
+      <div class="pipeline-bar">
+        <span class="filter-label">Pipeline &gt;</span>
+        <div class="pipeline-inputs">
+          <label class="filter-label">LIMIT</label>
+          <input
+            type="number"
+            id="ingestLimit"
+            value="5000"
+            min="100"
+            max="35000"
+            style="width: 80px"
+          />
+          <input
+            type="number"
+            id="ingestDays"
+            value="365"
+            min="1"
+            max="730"
+            style="width: 60px"
+          />
+        </div>
+        <button class="btn btn-ingest" id="btnIngest" onclick="runIngest()">
+          ↓ INGEST
+        </button>
+        <button class="btn btn-suggest" id="btnSuggest" onclick="runSuggest()">
+          ⚙ SUGGEST
+        </button>
+        <div id="pipelineStatus" class="pipeline-status"></div>
+      </div>
+
+      <!-- TAB SUGERENCIAS -->
+      <div id="tabSugerencias">
+        <div class="filters">
+          <span class="filter-label">Empresa &gt;</span>
+          <div class="select-wrap">
+            <select id="empresaFilter" onchange="renderSugerencias()">
+              <option value="">[ TODAS ]</option>
+            </select>
+          </div>
+          <span class="filter-label">Estado &gt;</span>
+          <div class="select-wrap">
+            <select id="estadoFilter" onchange="renderSugerencias()">
+              <option value="">[ TODOS ]</option>
+              <option value="pending">PENDIENTES</option>
+              <option value="approved">APROBADAS</option>
+              <option value="rejected">RECHAZADAS</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="section-title">
+          SUGERENCIAS_FAQ
+          <span class="count-tag" id="visibleCount">0</span>
+        </div>
+
+        <div id="sugerenciasContent">
+          <div class="loading">
+            <div class="spinner"></div>
+            CARGANDO DATOS...
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB VALIDADAS -->
+      <div id="tabValidadas" style="display: none">
+        <div class="section-title">HISTORIAL_VALIDACIONES</div>
+        <div id="validadasContent">
+          <div class="loading">
+            <div class="spinner"></div>
+            CARGANDO...
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div class="toast" id="toast"></div>
+
+    <script src="js/app.js"></script>
+  </body>
+</html>

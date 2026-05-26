@@ -6,21 +6,27 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from sklearn.cluster import DBSCAN
 from sklearn.metrics import silhouette_score
 from sentence_transformers import SentenceTransformer
 from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
+from langdetect import detect, LangDetectException
 
 from faq_common import DATA_DIR, get_db_connection, load_json, load_json_lines, normalize_text, save_json
 from faq_models import SuggestionResponse, SuggestionSummary
 
-# Aplicacion FastAPI del servicio de sugerencias.
 app = FastAPI(title="Everwod FAQ Suggestion Service")
 
-# Mismo modelo usado para representar semanticamente las preguntas de usuarios.
-MODEL_NAME = "all-MiniLM-L6-v2"
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-# Modelo local pequeno para redactar respuestas sugeridas. Se puede cambiar en .env.
+MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+
 FAQ_LLM_MODEL = os.getenv("FAQ_LLM_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
 FAQ_LLM_ENABLED = os.getenv("FAQ_LLM_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
 FAQ_CLUSTER_EPS = float(os.getenv("FAQ_CLUSTER_EPS", "0.34"))
@@ -28,24 +34,20 @@ FAQ_MIN_CLUSTER_SIZE = int(os.getenv("FAQ_MIN_CLUSTER_SIZE", "3"))
 FAQ_SKIP_EXISTING = os.getenv("FAQ_SKIP_EXISTING", "true").lower() in {"1", "true", "yes", "on"}
 FAQ_DUPLICATE_THRESHOLD = float(os.getenv("FAQ_DUPLICATE_THRESHOLD", "0.78"))
 
-# Se cargan bajo demanda para reutilizarlos durante toda la vida del servicio.
 EMBEDDING_MODEL: Optional[SentenceTransformer] = None
 ANSWER_GENERATOR: Optional[Any] = None
 MODELS_READY = False
 
-# Archivos de entrada y salida del servicio.
 SUGGESTIONS_PATH = DATA_DIR / "faq_suggestions.json"
 CONVERSATIONS_PATH = DATA_DIR / "conversations.jsonl"
 
 
 @app.on_event("startup")
 def startup_event() -> None:
-    """Carga los modelos locales cuando arranca el servicio."""
     load_models()
 
 
 def load_models() -> None:
-    """Carga modelos si aun no estan listos; tambien sirve para ejecuciones por scheduler."""
     global EMBEDDING_MODEL, ANSWER_GENERATOR, MODELS_READY
     if MODELS_READY:
         return
@@ -63,14 +65,12 @@ def load_models() -> None:
 
 
 def load_conversation_pairs() -> List[Dict[str, str]]:
-    """Lee los pares usuario/asistente generados por el servicio de ingesta."""
     if not CONVERSATIONS_PATH.exists():
         raise FileNotFoundError(f"Conversation file not found: {CONVERSATIONS_PATH}")
     return load_json_lines(CONVERSATIONS_PATH)
 
 
 def redact_personal_data(text: str, protected_terms: Optional[List[str]] = None) -> str:
-    """Elimina datos personales frecuentes antes de exponer o usar texto como contexto."""
     text = normalize_text(text)
     if not text:
         return ""
@@ -87,28 +87,23 @@ def redact_personal_data(text: str, protected_terms: Optional[List[str]] = None)
     text = re.sub(r"\b(?:\+?\d[\s-]?){7,}\b", "[telefono]", text)
     text = re.sub(
         r"\b[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}(?:\s+o\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,})+\b",
-        "[personas]",
-        text,
+        "[personas]", text,
     )
     text = re.sub(
         r"(?i)(hola|buenos dias|buenos días|buenas tardes|buenas noches),?\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){0,3}",
-        lambda match: match.group(1),
-        text,
+        lambda match: match.group(1), text,
     )
     text = re.sub(
         r"(?i)(gracias por escribir(?:nos)?),?\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){0,3}",
-        r"\1",
-        text,
+        r"\1", text,
     )
     text = re.sub(
         r"\b[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,})+\b",
-        "[persona]",
-        text,
+        "[persona]", text,
     )
     text = re.sub(
         r"\b(para|de|a|por|con)\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}\b",
-        r"\1 [persona]",
-        text,
+        r"\1 [persona]", text,
     )
     for token, value in protected_values.items():
         text = text.replace(token, value)
@@ -116,7 +111,6 @@ def redact_personal_data(text: str, protected_terms: Optional[List[str]] = None)
 
 
 def is_good_faq_candidate(text: str) -> bool:
-    """Descarta mensajes demasiado conversacionales o especificos para ser FAQ."""
     text = normalize_text(text)
     lowered = text.lower().strip(" ¿?¡!.,;:")
     word_count = len(text.split())
@@ -131,39 +125,17 @@ def is_good_faq_candidate(text: str) -> bool:
         return False
 
     trivial_messages = {
-        "hola",
-        "buenas",
-        "buenos dias",
-        "buenos días",
-        "buenas tardes",
-        "buenas noches",
-        "si",
-        "sí",
-        "no",
-        "ok",
-        "dale",
-        "gracias",
+        "hola", "buenas", "buenos dias", "buenos días", "buenas tardes",
+        "buenas noches", "si", "sí", "no", "ok", "dale", "gracias",
     }
     if lowered in trivial_messages:
         return False
 
     non_faq_fragments = (
-        "quien soy",
-        "quién soy",
-        "que hora",
-        "qué hora",
-        "que rol",
-        "qué rol",
-        "hora es actualmente",
-        "que usuarios",
-        "qué usuarios",
-        "usuarios agendaron",
-        "usuarios estarán",
-        "usuarios estaran",
-        "personas asistiran",
-        "personas asistirán",
-        "quien asist",
-        "quién asist",
+        "quien soy", "quién soy", "que hora", "qué hora", "que rol", "qué rol",
+        "hora es actualmente", "que usuarios", "qué usuarios", "usuarios agendaron",
+        "usuarios estarán", "usuarios estaran", "personas asistiran",
+        "personas asistirán", "quien asist", "quién asist",
     )
     if any(fragment in lowered for fragment in non_faq_fragments):
         return False
@@ -173,62 +145,38 @@ def is_good_faq_candidate(text: str) -> bool:
     has_question_signal = "?" in text or any(
         lowered.startswith(prefix)
         for prefix in (
-            "como ",
-            "cómo ",
-            "cuanto ",
-            "cuánto ",
-            "donde ",
-            "dónde ",
-            "cuando ",
-            "cuándo ",
-            "puedo ",
-            "quiero ",
-            "quisiera ",
-            "necesito ",
-            "tienen ",
-            "me ayudas ",
-            "me puedes ",
-            "me puede ",
-            "me gustaria ",
-            "me gustaría ",
-            "seria posible ",
-            "sería posible ",
+            "como ", "cómo ", "cuanto ", "cuánto ", "donde ", "dónde ",
+            "cuando ", "cuándo ", "puedo ", "quiero ", "quisiera ", "necesito ",
+            "tienen ", "me ayudas ", "me puedes ", "me puede ", "me gustaria ",
+            "me gustaría ", "seria posible ", "sería posible ",
         )
     )
     intent_keywords = (
-        "precio",
-        "precios",
-        "plan",
-        "planes",
-        "mensualidad",
-        "horario",
-        "horarios",
-        "ubicacion",
-        "ubicación",
-        "direccion",
-        "dirección",
-        "reservar",
-        "reserva",
-        "agendar",
-        "clase",
-        "pagar",
-        "pago",
-        "qr",
-        "crossfit",
-        "informacion",
-        "información",
+        "precio", "precios", "plan", "planes", "mensualidad", "horario", "horarios",
+        "ubicacion", "ubicación", "direccion", "dirección", "reservar", "reserva",
+        "agendar", "clase", "pagar", "pago", "qr", "crossfit", "informacion", "información",
     )
     has_business_intent = any(keyword in lowered for keyword in intent_keywords)
     return has_question_signal and has_business_intent
 
 
 def company_key(item: Dict[str, str]) -> str:
-    """Devuelve el identificador de empresa preservando compatibilidad con ingestas viejas."""
     return normalize_text(str(item.get("company_id") or item.get("workspace_id") or "unknown"))
 
 
+def detect_language(text: str) -> str:
+    try:
+        return detect(text)
+    except LangDetectException:
+        return "es"
+
+
+def dominant_language(texts: List[str]) -> str:
+    langs = [detect_language(t) for t in texts[:5]]
+    return max(set(langs), key=langs.count)
+
+
 def most_common_answer(answers: List[str], protected_terms: Optional[List[str]] = None) -> str:
-    """Escoge una respuesta historica como fallback cuando el LLM no esta disponible."""
     clean_answers = [
         redact_personal_data(answer, protected_terms=protected_terms)
         for answer in answers
@@ -240,7 +188,6 @@ def most_common_answer(answers: List[str], protected_terms: Optional[List[str]] 
 
 
 def load_existing_faqs_by_company() -> Dict[str, List[str]]:
-    """Carga FAQs existentes por workspace para evitar sugerencias duplicadas."""
     if not FAQ_SKIP_EXISTING:
         return {}
 
@@ -261,30 +208,25 @@ def load_existing_faqs_by_company() -> Dict[str, List[str]]:
                     if clean_question:
                         faqs_by_company[str(workspace_id)].append(clean_question)
     except Exception as exc:
-        print(f"No se pudieron cargar FAQs existentes. Se generaran sugerencias sin deduplicar. Error: {exc}")
+        print(f"No se pudieron cargar FAQs existentes. Error: {exc}")
 
     return faqs_by_company
 
 
 def is_existing_faq(question: str, existing_questions: List[str]) -> bool:
-    """Compara semanticamente una pregunta sugerida contra FAQs ya creadas."""
     if not existing_questions:
         return False
 
     load_models()
     texts = [question, *existing_questions]
     embeddings = EMBEDDING_MODEL.encode(
-        texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True,
-        show_progress_bar=False,
+        texts, convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False,
     )
     similarities = embeddings[1:] @ embeddings[0]
     return bool(np.max(similarities) >= FAQ_DUPLICATE_THRESHOLD)
 
 
 def generate_answer(question: str, examples: List[str], historical_answers: List[str], company_name: Optional[str]) -> str:
-    """Redacta una respuesta FAQ con Qwen usando solo evidencia de la misma empresa."""
     protected_terms = [company_name] if company_name else []
     fallback = most_common_answer(historical_answers, protected_terms=protected_terms)
     if not ANSWER_GENERATOR:
@@ -326,11 +268,8 @@ def generate_answer(question: str, examples: List[str], historical_answers: List
     tokenizer = ANSWER_GENERATOR.tokenizer
     prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     generated = ANSWER_GENERATOR(
-        prompt,
-        max_new_tokens=180,
-        do_sample=False,
-        return_full_text=False,
-        pad_token_id=tokenizer.eos_token_id,
+        prompt, max_new_tokens=180, do_sample=False,
+        return_full_text=False, pad_token_id=tokenizer.eos_token_id,
     )
     answer = redact_personal_data(generated[0].get("generated_text", ""), protected_terms=protected_terms)
     return answer or fallback
@@ -340,7 +279,6 @@ def build_company_suggestions(
     conversations: List[Dict[str, str]],
     existing_questions: Optional[List[str]] = None,
 ) -> tuple[List[SuggestionResponse], Optional[float]]:
-    """Genera sugerencias de FAQ para una sola empresa."""
     load_models()
     existing_questions = existing_questions or []
 
@@ -355,15 +293,10 @@ def build_company_suggestions(
 
     user_texts = [item["user_text"] for item in valid_items]
 
-    # Convierte cada pregunta en un vector numerico comparable.
     embeddings = EMBEDDING_MODEL.encode(
-        user_texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True,
-        show_progress_bar=False,
+        user_texts, convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False,
     )
 
-    # DBSCAN no fuerza mensajes sueltos a entrar en una FAQ; los marca como ruido.
     model = DBSCAN(eps=FAQ_CLUSTER_EPS, min_samples=FAQ_MIN_CLUSTER_SIZE, metric="cosine")
     labels = model.fit_predict(embeddings)
 
@@ -373,13 +306,13 @@ def build_company_suggestions(
         if label != -1:
             cluster_groups.setdefault(int(label), []).append(index)
 
-    # Para cada cluster, escoge la pregunta mas cercana al centro como representante.
     for label, indices in cluster_groups.items():
         center = np.mean(embeddings[indices], axis=0)
         center = center / np.linalg.norm(center)
         best_index = max(indices, key=lambda idx: float(np.dot(embeddings[idx], center)))
-        question_text = user_texts[best_index]
         representative = valid_items[best_index]
+        protected = [representative["company_name"]] if representative.get("company_name") else []
+        question_text = redact_personal_data(user_texts[best_index], protected_terms=protected)
 
         if is_existing_faq(question_text, existing_questions):
             continue
@@ -407,6 +340,7 @@ def build_company_suggestions(
             continue
 
         cluster_score = round(min(100.0, 100.0 * len(indices) / len(valid_items)), 2)
+        lang = dominant_language([user_texts[idx] for idx in indices])
         suggestions.append(
             SuggestionResponse(
                 id=str(uuid.uuid4()),
@@ -417,6 +351,7 @@ def build_company_suggestions(
                 cluster_size=len(indices),
                 support_examples=examples[:3],
                 cluster_score=cluster_score,
+                language=lang,
             )
         )
 
@@ -430,7 +365,6 @@ def build_company_suggestions(
 
 
 def build_suggestions(conversations: List[Dict[str, str]]) -> SuggestionSummary:
-    """Genera sugerencias de FAQ agrupando preguntas por empresa y similitud semantica."""
     if not conversations:
         raise ValueError("No conversation pairs available for suggestion generation.")
 
@@ -459,7 +393,6 @@ def build_suggestions(conversations: List[Dict[str, str]]) -> SuggestionSummary:
 
     silhouette = round(sum(silhouettes) / len(silhouettes), 4) if silhouettes else None
 
-    # Persiste el resumen para que otros endpoints o servicios puedan consultarlo.
     summary = SuggestionSummary(
         company_count=len(conversations_by_company),
         cluster_count=len(suggestions),
@@ -474,7 +407,6 @@ def build_suggestions(conversations: List[Dict[str, str]]) -> SuggestionSummary:
 
 @app.get("/health")
 def health() -> dict:
-    """Endpoint simple para confirmar que el servicio esta activo."""
     load_models()
     return {
         "status": "ok",
@@ -486,14 +418,12 @@ def health() -> dict:
 
 @app.post("/suggest", response_model=SuggestionSummary)
 def suggest() -> SuggestionSummary:
-    """Endpoint principal: genera y guarda sugerencias nuevas."""
     conversations = load_conversation_pairs()
     return build_suggestions(conversations)
 
 
 @app.get("/suggestions", response_model=SuggestionSummary)
 def get_suggestions() -> SuggestionSummary:
-    """Devuelve la ultima tanda de sugerencias generadas."""
     if not SUGGESTIONS_PATH.exists():
         raise HTTPException(status_code=404, detail="No suggestions have been generated yet.")
     raw = load_json(SUGGESTIONS_PATH)
@@ -502,6 +432,4 @@ def get_suggestions() -> SuggestionSummary:
 
 if __name__ == "__main__":
     import uvicorn
-
-    # Levanta el servicio localmente en el puerto 8003.
     uvicorn.run("suggestion_service:app", host="127.0.0.1", port=8003, log_level="info")

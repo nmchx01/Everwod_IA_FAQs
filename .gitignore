@@ -40,6 +40,7 @@ data/*.jsonl
 # Configuracion local de editores
 .vscode/
 .idea/
+.claude/
 
 # Sistema operativo
 .DS_Store
